@@ -62,7 +62,7 @@ const gridRows = order.map((k) => {
   const list = groups.get(k);
   return {
     task: name,
-    sched: ds ? "T" + ds.split("-").join("-") : "mỗi ngày",
+    sched: ds ? "T" + ds.split("-").join("-") : list.length >= 7 ? "mỗi ngày" : "T" + list.map((x) => (x.freq.day === 8 ? "CN" : x.freq.day)).join("-"),
     who: ds ? people(list[0].who) : [],
     cells: days.map((d) => {
       const t = tasksForDay({ tasks: list }, d.dow)[0];

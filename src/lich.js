@@ -4,6 +4,7 @@
 // Cột: A=STT, B=Nội dung, D=Tần suất/Ngày, E=Phân công, F/G/H=Điểm danh lần 1/2/3 (V = đã trực, X = chưa)
 import { parse } from "csv-parse/sync";
 import { norm } from "./sheet.js";
+import { isNextDayMakeup } from "./roster.js";
 
 const COL = { stt: 0, task: 1, freq: 3, who: 4, dd: [5, 6, 7] };
 const THU_SO = { 1: "Thứ Hai", 2: "Thứ Ba", 3: "Thứ Tư", 4: "Thứ Năm", 5: "Thứ Sáu", 6: "Thứ Bảy", 0: "Chủ nhật" };
@@ -54,6 +55,7 @@ function readBlock(grid, start) {
       task: fullName(lastTask),
       detail: lastTask,
       freq: parseFreq(freqCell),
+      freqText: freqCell,
       who: cleanName(cell(r, COL.who)),
       dd: COL.dd.map((c) => cell(r, c).toUpperCase()),
     });
@@ -78,6 +80,9 @@ export function titleStart(title) {
 export function allWeeks(grid) {
   const weeks = [];
   grid.forEach((r, i) => { if (norm(cell(r, 0)).startsWith("lichtrucvesinh")) weeks.push(readBlock(grid, i)); });
+  // Bảng đã được thay bằng bảng mới (tiêu đề "... (bản cũ)") thì bỏ qua
+  const live = weeks.filter((w) => !/bancu/.test(norm(w.title)));
+  if (live.length) return live;
   if (!weeks.length) throw new Error('Không tìm thấy bảng "LỊCH TRỰC VỆ SINH" trong tab lịch.');
   return weeks;
 }
@@ -132,6 +137,11 @@ export function weeklyNeed(x) {
   const m = String(x.freq.label || "").match(/min\s*=\s*(\d+)/i);
   return Math.min(3, Math.max(1, m ? +m[1] : 1));
 }
+// Tối đa bao nhiêu lần được ghi nhận ("Max=7" -> 7, mặc định = số lần cần)
+export function weeklyMax(x) {
+  const m = String(x.freq.label || "").match(/max\s*=\s*(\d+)/i);
+  return Math.max(weeklyNeed(x), m ? +m[1] : weeklyNeed(x));
+}
 export const weeklyCount = (x) => x.dd.filter((m) => m === "V").length;
 export const weeklyDone = (x) => weeklyCount(x) >= weeklyNeed(x);
 // Lần điểm danh kế tiếp còn trống (1..3)
@@ -151,6 +161,9 @@ export function cellDow(x, lan) {
 }
 
 // Các ô trực bù trong tuần: [{ ...task, lan, col, mark, fromDow }]
+// Ngày phải trực bù (JS getUTCDay): việc phòng/WC -> hôm sau; việc khác -> Chủ nhật (0)
+export const makeupDueDow = (c) => (isNextDayMakeup(c.task) ? (c.fromDow + 1) % 7 : 0);
+
 export function makeupCells(week) {
   const out = [];
   for (const x of week.tasks) {
@@ -173,12 +186,12 @@ export function buildBlocks(week, dow) {
   const excusedToday = today.filter((x) => isExcusedMark(x.mark));
   const deferredToday = today.filter((x) => isDeferredMark(x.mark));
   const pendingMakeups = makeupCells(week).filter((c) => c.mark === "B");
-  let trucBu = "";
-  if (dow === 0 && pendingMakeups.length) {
-    trucBu = "🔁 Trực bù hôm nay (Chủ nhật):\n" + pendingMakeups.map((c) => `• ${c.task} (dời từ ${THU_SO[c.fromDow] || "?"}): ${tag(c.who)}`).join("\n");
-  } else if (dow !== 0 && deferredToday.length) {
-    trucBu = "🔁 Đã xin trực bù, dời sang Chủ nhật:\n" + deferredToday.map((x) => `• ${x.task}: ${tag(x.who)}`).join("\n");
-  }
+  const dueToday = pendingMakeups.filter((c) => makeupDueDow(c) === dow);
+  const parts = [];
+  if (dueToday.length) parts.push(`🔁 Trực bù hôm nay (${THU_SO[dow]}):\n` + dueToday.map((c) => `• ${c.task} (dời từ ${THU_SO[c.fromDow] || "?"}): ${tag(c.who)}`).join("\n"));
+  const deferredOut = deferredToday.filter((x) => makeupDueDow({ task: x.task, fromDow: dow }) !== dow);
+  if (deferredOut.length) parts.push("🔁 Đã xin trực bù hôm nay:\n" + deferredOut.map((x) => `• ${x.task}: ${tag(x.who)} → bù vào ${THU_SO[makeupDueDow({ task: x.task, fromDow: dow })]}`).join("\n"));
+  const trucBu = parts.join("\n\n");
   const weeklyLeft = weekly.filter((x) => !weeklyDone(x));
   return {
     tieu_de_tuan: week.title,
